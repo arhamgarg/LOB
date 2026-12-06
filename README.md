@@ -1,110 +1,76 @@
-# Limit Order Book simulation for High-Frequency Trading
+# Limit order book on a red-black tree
 
-This repository implements a simplified Limit Order Book (LOB) simulator using Red-Black Trees (RBTs) as the primary data structure. The simulator is written in C++ and demonstrates how a balanced binary search tree can maintain ordered price levels efficiently for matching buy (bid) and sell (ask) orders.
+A limit order book (LOB) simulator in C++ that keeps bid and ask price levels in red-black trees and matches orders when the best bid reaches the best ask. It is a case study in applying a balanced binary search tree to order matching, a domain where latency matters.
 
-This repository is intended as a case study for understanding data structures (balanced BSTs) and their application in a latency-sensitive domain — financial market order matching.
+## Run
 
-## Why a Red-Black Tree?
+```bash
+g++ -O2 -std=c++17 src/LimitOrderBook.cpp -o lob && ./lob
+```
 
-A Limit Order Book must support:
-- Fast insertion of price levels and orders.
-- Fast lookup of best bid (maximum price) and best ask (minimum price).
-- Efficient deletion/rebalancing when price levels are removed.
+The demo adds three bids and three asks, prints the book, matches the crossing orders and prints the book again:
 
-Red-Black Trees provide O(log n) average and worst-case time complexities for insertions, deletions, and lookups while remaining balanced. This makes RBTs a suitable choice for an educational LOB: they keep the tree height O(log n) and ensure predictable operation times.
+```
+---- BIDS ----
+101 : 30
+100.5 : 50
+99.5 : 40
+---- ASKS ----
+100 : 25
+102 : 20
+103.5 : 10
+Best Bid: 101
+Best Ask: 100
 
-> Real HFT systems often use specialised data structures (e.g., skip lists, binary heaps combined with hash maps, or custom flat arrays) and kernel/OS optimisations for performance.
+--- Matching Orders ---
+TRADE: 25 @ 100
 
-## Repository Contents
+--- After Matching ---
+---- BIDS ----
+101 : 5
+100.5 : 50
+99.5 : 40
+---- ASKS ----
+102 : 20
+103.5 : 10
+```
 
-- `LimitOrderBook.cpp` — single-file C++ implementation (contains `Node`, `RedBlackTree`, `LimitOrderBook`, and `main`).
+## Benchmark
 
-## High-level design
+```bash
+g++ -O2 -std=c++17 bench/Benchmark.cpp -o benchmark && ./benchmark
+```
 
-There are three main classes in the implementation:
+`bench/Benchmark.cpp` feeds 1,000,000 random orders (seed 42) into this book and into the same book built on `std::map`, matching after every order. Buys are priced from 95.00 to 100.50 and sells from 99.50 to 105.00 in 0.01 ticks, with quantities from 1 to 100. Both books produce the same 128,721 trades, which the benchmark checks before timing. The time includes formatting each trade into a string stream.
 
-1. **Node** — represents a single tree node (a price level) with fields:
-   - `double price` — price level
-   - `int quantity` — aggregated quantity at that price level
-   - `string color` — "RED" or "BLACK" used by Red-Black Tree algorithms
-   - `Node *left, *right, *parent` — pointers for tree structure
+| Book | Median of 5 runs | Range |
+| --- | --- | --- |
+| Red-black tree | 215 ms | 210 to 245 ms |
+| `std::map` | 136 ms | 128 to 173 ms |
 
-2. **RedBlackTree** — balanced BST that stores `Node` objects ordered by `price`.
-   - Provides standard RBT operations: `insert`, `deleteNode`, `search`, rotations (`rotateLeft`, `rotateRight`), `fixInsert`, `fixDelete`, `transplant`, and search helpers (`minimum`, `maximum`, `successor`, `predecessor`).
-   - Uses a `NIL` sentinel node to simplify boundary logic.
+Measured on an Apple M5 with Apple clang 21 and `-O2`. The hand-written tree is about 1.6 times slower than `std::map`.
 
-3. **LimitOrderBook** — two RBT instances:
-   - `bids` (stores buy orders; highest price = best bid)
-   - `asks` (stores sell orders; lowest price = best ask)
-   - Methods: `addOrder(price, qty, isBuy)`, `getBestBid()`, `getBestAsk()`, `matchOrders()`, and `displayBook(depth)`.
+## Why a red-black tree?
 
-## Function & Module Documentation
+A limit order book must:
 
-Below are the most important functions and their responsibilities.
+- insert price levels and orders fast,
+- find the best bid (highest price) and best ask (lowest price) fast,
+- remove price levels and rebalance when they empty.
 
-- **Node**
+A red-black tree keeps its height at O(log n), so insertions, deletions and lookups take O(log n) time in the worst case, not only on average. That predictability suits an educational order book.
 
-  - Signature: Node(`double price`,`int quantity`)
-  - Purpose: Create a new node representing a price level. Newly created nodes default to color RED (standard RBT insertion convention) and have null child/parent pointers.
-  - Inputs: price (double), quantity (int)
-  - Output: new Node pointer
+> Real trading systems often use other structures, such as skip lists, heaps combined with hash maps or flat arrays indexed by price, along with kernel and OS tuning.
 
-- **RedBlackTree**
+## Design
 
-  **Note:** The tree stores nodes ordered by price. For bids, higher price is more important (maximum = best bid). For asks, lower price is better (minimum = best ask).
+`src/LimitOrderBook.hpp` has three classes, and `src/LimitOrderBook.cpp` has the demo `main`.
 
-  1. **rotateLeft(`Node *x`) / rotateRight(`Node *x`)**
-     - Purpose: Fundamental tree rebalancing primitives used by RBT algorithms.
-     - Input: node x around which to rotate.
-     - Output: Rewires pointers between x, x->right (or x->left), and their children/parents.
-     - **Complexity:** O(1).
+1. **`Node`** is one price level: `price`, the aggregated `quantity`, a `color` and `left`, `right` and `parent` pointers.
+2. **`RedBlackTree`** orders nodes by price and uses a `NIL` sentinel to simplify boundary checks. It provides `insert`, `deleteNode`, `search`, `minimum`, `maximum`, `successor` and `predecessor`, with `rotateLeft`, `rotateRight`, `fixInsert`, `fixDelete` and `transplant` restoring the red-black properties. Inserting an existing price adds to that level's quantity instead of creating a duplicate node.
+3. **`LimitOrderBook`** holds two trees: `bids`, where the maximum is the best bid, and `asks`, where the minimum is the best ask. It provides `addOrder(price, qty, isBuy)`, `getBestBid()` and `getBestAsk()` (each returns -1 for an empty side), `matchOrders()` and `displayBook(depth)`.
 
-  2. **fixInsert(`Node *k`)**
-     - Purpose: After inserting a RED node, restores Red-Black properties using recoloring and rotations.
-     - Input: the newly inserted node k.
-     - **Complexity:** O(log n) in worst case (while loop up the tree).
-
-  3. **transplant(`Node *u`, `Node *v`)**
-     - Purpose: Helper used by deletion to replace subtree rooted at u with subtree rooted at v.
-     - **Complexity:** O(1).
-
-  4. **fixDelete(`Node *k`)**
-     - Purpose: After a physical deletion, restore RBT properties (color/structure) via rotations and recoloring.
-     - **Complexity:** O(log n).
-
-  5. **insert(`double price`, `int qty`)**
-     - Purpose: Insert a new price level into the tree. If a node with the exact price already exists, the implementation adds the quantity to that node rather than creating a duplicate.
-     - Inputs: price, qty
-     - Output: modifies the tree (adds or updates a node).
-     - **Complexity:** Search + insert is O(log n) to find insertion point; fixInsert may take O(log n).
-
-  6. **Search/Traversal helpers: search(`double price`), minimum(), maximum(), successor(`Node *x`), predecessor(`Node *x`)**
-     - Purpose: Standard BST utility functions used by the LOB to find best prices and iterate.
-     - **Complexity:** search O(log n), minimum/maximum O(log n) worst-case (down to leaf), successor/predecessor O(log n) worst-case.
-
-  7. **deleteNode(`double price`)**
-     - Purpose: Delete `price` level from the tree and restore Red-Black properties with fixDelete.
-     - Input: Price level to delete.
-     - **Complexity:** O(log n) for deletion and balancing.
-
-- **LimitOrderBook**
-
-  1. **addOrder(double price, int qty, bool isBuy)**
-     - Purpose: Add a new order to the book. If isBuy == true, it inserts into the bids tree; otherwise into asks.
-     - Behaviour: Uses the tree's insert() which accumulates quantity at an existing price level if present.
-     - **Complexity:** O(log n).
-
-  2. **getBestBid() / getBestAsk()**
-     - Purpose: Return the best bid (maximum price) and best ask (minimum price) respectively.
-     - Return: Price or -1 if the tree is empty.
-     - **Complexity:** O(log n) to find minimum/maximum.
-
-  3. **matchOrders()**
-     - Purpose: Execute naive crossing of orders while best bid price >= best ask price.
-
-## Implemented Algorithm
-
-The core matching process in the **Limit Order Book** works as follows:
+## Matching
 
 ```cpp
 void matchOrders() {
@@ -137,73 +103,18 @@ void matchOrders() {
 }
 ```
 
-### Explanation:
+While the best bid is at or above the best ask, each pass trades the smaller of the two quantities at the ask price and subtracts it from both levels. A level that reaches zero is deleted, and the loop looks up the new best bid and ask.
 
-1. **Initialisation:**
-   - Best bid = maximum price in the bids tree.
-   - Best ask = minimum price in the asks tree.
+The book aggregates orders by price level, so it does not keep first-in, first-out order between orders at the same price. Matching costs O(k log n), where k is the number of price levels consumed.
 
-2. **Matching condition:**
-   Orders match while `bestBid->price >= bestAsk->price`.
+## Complexity
 
-3. **Trade execution:**
-   - `tradedQty = min(bestBid->quantity, bestAsk->quantity)`
-   - Output trade at the ask price.
+| Operation | Time |
+| --- | --- |
+| Insert a price level | O(log n) |
+| Search by price | O(log n) |
+| Find the best bid or ask | O(log n) |
+| Delete a price level | O(log n) |
+| Print `depth` levels | O(depth log n) |
 
-4. **Quantity update:**
-   Subtract traded quantity from both price levels.
-
-5. **Node Deletion and Re-query:**
-   If a node's quantity becomes 0, that price level is deleted from the respective tree. The `bestBid` and `bestAsk` are then re-queried from the updated trees.
-
-### Important implementation notes / limitations:
-
-- The matching is price-time naive: this model aggregates at price levels and does not simulate order-by-order FIFO within the same price level.
-
-- **Complexity:** Each loop iteration touches the best bid/ask. Number of iterations ≤ number of price levels consumed; each pointer movement or tree removal (if added) would be O(log n) per removal. Overall worst-case O(k log n) where k is number of matched price levels.
-
-- **displayBook(int depth = 5)**
-  - Purpose: Print top depth bids (descending) and asks (ascending) to the console.
-  - **Complexity:** O(depth * log n) to find next predecessor/successor repeatedly.
-
-## **Complexity** Summary
-
-- **Insert (price level):** O(log n)
-- **Search (by price):** O(log n)
-- **Find best (minimum/maximum):** O(log n)
-- **Delete (price level):** O(log n)
-- **Match step (single trade between top-of-book levels):** O(1) for quantity arithmetic; moving to next level or deleting a level is O(log n).
-
-**Space complexity:** O(n) nodes where n is number of distinct price levels stored.
-
-## Example
-
-**Input:**
-- Bids: (100.5, 50), (101.0, 30), (99.5, 40)
-- Asks: (102.0, 20), (103.5, 10), (100.0, 25)
-
-**Output:**
-```
----- BIDS ----
-101 : 30
-100.5 : 50
-99.5 : 40
----- ASKS ----
-100 : 25
-102 : 20
-103.5 : 10
-Best Bid: 101
-Best Ask: 100
-
---- Matching Orders ---
-TRADE: 25 @ 100
-
---- After Matching ---
----- BIDS ----
-101 : 5
-100.5 : 50
-99.5 : 40
----- ASKS ----
-102 : 20
-103.5 : 10
-```
+The book uses O(n) space, where n is the number of distinct price levels.
